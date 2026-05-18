@@ -1,11 +1,11 @@
-{"task": 0, "acc": 98.8, "avg_acc": 98.8, "forgetting": 0.0, "acc_per_task": [98.8], "bwt": 0.0, "fwt": 0.0}
-{"task": 1, "acc": 95.05, "avg_acc": 96.92, "forgetting": 0.0, "acc_per_task": [97.3, 92.8], "bwt": 0.0, "fwt": 97.3}
-{"task": 2, "acc": 89.4, "avg_acc": 94.42, "forgetting": 2.15, "acc_per_task": [94.5, 90.3, 83.4], "bwt": -1.43, "fwt": 94.03}
-{"task": 3, "acc": 85.25, "avg_acc": 92.12, "forgetting": 4.466667, "acc_per_task": [89.1, 89.1, 77.0, 85.8], "bwt": -2.95, "fwt": 89.55}
-{"task": 4, "acc": 83.52, "avg_acc": 90.4, "forgetting": 8.25, "acc_per_task": [89.0, 86.6, 66.4, 83.5, 92.1], "bwt": -5.07, "fwt": 86.28}
-{"task": 5, "acc": 83.03, "avg_acc": 89.18, "forgetting": 9.08, "acc_per_task": [89.1, 80.9, 66.0, 79.4, 88.9, 93.9], "bwt": -6.41, "fwt": 84.47}
-{"task": 6, "acc": 80.93, "avg_acc": 88.0, "forgetting": 10.2, "acc_per_task": [86.5, 78.3, 61.7, 76.8, 88.4, 91.3, 83.5], "bwt": -7.49, "fwt": 83.34}
-{"task": 7, "acc": 79.47, "avg_acc": 86.93, "forgetting": 11.814286, "acc_per_task": [85.3, 75.6, 58.6, 74.4, 81.2, 89.0, 79.9, 91.8], "bwt": -8.57, "fwt": 81.93}
-{"task": 8, "acc": 77.62, "avg_acc": 85.9, "forgetting": 12.7, "acc_per_task": [86.4, 76.7, 53.4, 72.8, 78.6, 86.7, 74.1, 87.1, 82.8], "bwt": -9.49, "fwt": 80.83}
-{"task": 9, "acc": 76.66, "avg_acc": 84.97, "forgetting": 13.1, "acc_per_task": [85.2, 74.4, 52.0, 73.3, 76.9, 86.4, 73.1, 82.9, 83.5, 78.9], "bwt": -10.21, "fwt": 79.95}
-{"last": 76.66, "avg": 84.97}
+{"task": 0, "acc": 98.4, "avg_acc": 98.4, "forgetting": 0.0, "acc_per_task": [98.4], "bwt": 0.0, "fwt": 0.0}
+{"task": 1, "acc": 94.9, "avg_acc": 96.65, "forgetting": 0.0, "acc_per_task": [96.8, 93.0], "bwt": 0.0, "fwt": 96.8}
+{"task": 2, "acc": 88.67, "avg_acc": 93.99, "forgetting": 2.6, "acc_per_task": [93.2, 90.1, 82.7], "bwt": -1.73, "fwt": 93.37}
+{"task": 3, "acc": 85.2, "avg_acc": 91.79, "forgetting": 4.366667, "acc_per_task": [88.1, 90.2, 77.5, 85.0], "bwt": -3.05, "fwt": 89.32}
+{"task": 4, "acc": 84.04, "avg_acc": 90.24, "forgetting": 6.8, "acc_per_task": [87.0, 86.6, 73.3, 83.4, 89.9], "bwt": -4.55, "fwt": 86.62}
+{"task": 5, "acc": 82.87, "avg_acc": 89.01, "forgetting": 8.02, "acc_per_task": [86.5, 82.2, 68.7, 81.6, 88.3, 89.9], "bwt": -5.71, "fwt": 84.9}
+{"task": 6, "acc": 80.9, "avg_acc": 87.85, "forgetting": 7.95, "acc_per_task": [84.2, 81.4, 68.6, 78.7, 88.4, 88.0, 77.0], "bwt": -6.35, "fwt": 83.94}
+{"task": 7, "acc": 79.51, "avg_acc": 86.81, "forgetting": 9.385714, "acc_per_task": [83.9, 77.9, 65.0, 75.2, 82.8, 88.4, 78.5, 84.4], "bwt": -7.11, "fwt": 82.66}
+{"task": 8, "acc": 78.23, "avg_acc": 85.86, "forgetting": 9.5125, "acc_per_task": [84.9, 79.4, 60.2, 72.5, 80.2, 86.9, 75.7, 82.8, 81.5], "bwt": -7.64, "fwt": 81.59}
+{"task": 9, "acc": 77.09, "avg_acc": 84.98, "forgetting": 9.966667, "acc_per_task": [86.4, 75.1, 55.3, 74.6, 78.5, 87.7, 72.3, 82.2, 82.0, 76.8], "bwt": -8.07, "fwt": 80.69}
+{"last": 77.09, "avg": 84.98}

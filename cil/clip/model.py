@@ -751,6 +751,11 @@ class ResidualAttentionBlock(nn.Module):
             self.w_noise_list[0],
         )
 
+        # 当前阶段只恢复 L_moe，不缓存 router tensor，避免额外显存占用
+        importance = gates.sum(0)
+        moe_aux_loss = self.cv_squared(importance) + self.cv_squared(load)
+        moe_aux_loss = moe_aux_loss.to(x.dtype)
+
         batch_size = x.shape[1]
         seq_len = x.shape[0]
         hidden_dim = x.shape[2]
@@ -794,7 +799,8 @@ class ResidualAttentionBlock(nn.Module):
         else:
             x = x + y_combined.permute(1, 0, 2)
 
-        return x, torch.tensor(0.0, device=x.device, dtype=x.dtype)
+        return x, moe_aux_loss
+
 
 class Transformer(nn.Module):
     def __init__(self, width: int, layers: int, heads: int, attn_mask: torch.Tensor = None, text_or_image='text',

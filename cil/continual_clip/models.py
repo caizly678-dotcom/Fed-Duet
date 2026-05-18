@@ -1,4 +1,3 @@
-
 from omegaconf import DictConfig
 
 import clip.clip as clip
@@ -17,12 +16,12 @@ class ClassIncremental(nn.Module):
         self.device = device
         self.classes_names = None
         # Load the standard CLIP model first
-        self.model, self.transforms, _ = clip.load(cfg.model_name, device=device, jit=jit,cfg=cfg)
+        self.model, self.transforms, _ = clip.load(cfg.model_name, device=device, jit=jit, cfg=cfg)
 
         self.class_ids_per_task = list(get_class_ids_per_task(cfg))
         self.current_class_names = []
         self.cfg = cfg
-        self.text_tokens = None #这是所有种类的text的tokens
+        self.text_tokens = None  # 这是所有种类的text的tokens
 
         # ------- FedDuet 相关上下文 -------
         # 用于保存上一任务学习到的 prompt 上下文向量，首次任务为空
@@ -36,11 +35,6 @@ class ClassIncremental(nn.Module):
         # 用于保存跨任务的平均准确率历史
         self.mean_acc_history = None
         self.shared_state = {}
-
-
-
-
-
 
     def forward(self, image, text=None, task_id=0, is_train=False):
         model_device = next(self.model.parameters()).device
@@ -56,13 +50,11 @@ class ClassIncremental(nn.Module):
                 probs = logits_per_image.softmax(dim=-1)
         return probs
 
-
     def get_task_classes(self, task_id):
         """获取指定任务ID的类别名称"""
         return get_class_names(self.classes_names, self.class_ids_per_task[task_id])
 
-
-    def adaptation(self, task_id, cfg, train_dataset, train_classes_names,_old_network = None,eval_dataset=None):
+    def adaptation(self, task_id, cfg, train_dataset, train_classes_names, _old_network=None, eval_dataset=None):
         # 获取当前任务的类别名称（不是累积的）
         current_task_class_names = self.get_task_classes(task_id)
 
@@ -80,60 +72,58 @@ class ClassIncremental(nn.Module):
             # 对于fedduet，确保模型在训练前使用正确的上下文
             if hasattr(self.model, 'update_prompt_learner'):
                 # 训练时只使用当前任务的类别，但保持累积的类别列表以供评估使用
-                    if task_id > 0 and hasattr(self, 'ctx') and self.ctx is not None:
-                        self.model.update_prompt_learner(prev_ctx=self.ctx, new_classnames=current_task_class_names)
+                if task_id > 0 and hasattr(self, 'ctx') and self.ctx is not None:
+                    self.model.update_prompt_learner(prev_ctx=self.ctx, new_classnames=current_task_class_names)
             # 执行训练
-            self.clip_train(task_id, cfg, train_dataset,eval_dataset, train_classes_names, _old_network=_old_network)
+            self.clip_train(task_id, cfg, train_dataset, eval_dataset, train_classes_names, _old_network=_old_network)
 
-
-    def clip_train(self, task_id, cfg, train_dataset,eval_dataset, train_classes_names, _old_network=None ):
+    def clip_train(self, task_id, cfg, train_dataset, eval_dataset, train_classes_names, _old_network=None):
         ### laoding dataset
-        train_loader = DataLoader(train_dataset[task_id:task_id + 1],
-                                  batch_size=cfg.batch_size,
-                                  shuffle=True, num_workers=8)
-
+        train_loader = DataLoader(
+            train_dataset[task_id:task_id + 1],
+            batch_size=cfg.batch_size,
+            shuffle=True,
+            num_workers=8
+        )
 
         train_iter = iter(train_loader)  # 获取每个step的数据集
-        # print('cfg.batch_size',cfg.batch_size)
-
 
         EPOCH = 1
         num_batches = len(train_loader)
         total_iterations = EPOCH * num_batches
 
-        # move model to device
+        # move model to cpu first, avoid GPU deepcopy OOM
         self.model = self.model.to("cpu")
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        devices = list(range(torch.cuda.device_count()))
-        # print("Using devices", devices)
 
         # text
         classnames = get_class_names(self.classes_names, self.class_ids_per_task[task_id])
-        # print(classnames)
         texts = [self.prompt_template.format(c) for c in classnames]
-
-        #print("train_dataset class order:", train_classes_names)
         texts = clip.tokenize(texts).to(self.device)
 
-        # All seen texts are only needed for evaluation in some methods, 
+        # All seen texts are only needed for evaluation in some methods,
         # but training should use current task's texts.
         all_seen_texts = clip.tokenize(
             [self.prompt_template.format(c) for c in self.current_class_names]
         ).to(self.device)
 
-
-        #TODO: If there are other methods, add here for training
-
         # start training
         self.model.train()
-        if cfg.federated:#采用联邦学习
+        if cfg.federated:  # 采用联邦学习
             print("----------------federated learning----------------")
             if cfg.use_FedDuet:
                 # 调用 FedDuet 训练
                 print("using FedDuet")
-                global_model = self.model
-                client_model = self.model
+
+                # 恢复 server/client 的逻辑独立，但仍然在 CPU 上复制，避免 GPU deepcopy OOM
+                base_model = self.model.to("cpu")
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+                global_model = copy.deepcopy(base_model)
+                client_model = copy.deepcopy(base_model)
+
                 current_classnames = self.get_task_classes(task_id)
 
                 result = fedduet_train(
@@ -150,6 +140,9 @@ class ClassIncremental(nn.Module):
                     classes_names=self.classes_names,
                     prev_client_states=self.personalized_moe_expert_states if hasattr(self, 'personalized_moe_expert_states') else None
                 )
+
+                # 释放 CPU 临时副本引用
+                del base_model, global_model, client_model
 
                 # Handle return values (model, ctx, fusion_state, mean_acc_history, personalized_states)
                 if isinstance(result, tuple):
@@ -169,18 +162,17 @@ class ClassIncremental(nn.Module):
 
                 # After training, update the prompt learner to accommodate all seen classes
                 if hasattr(self.model, 'update_prompt_learner') and hasattr(self, 'ctx'):
-                    self.model.update_prompt_learner(prev_ctx=self.ctx,
-                                                     new_classnames=self.current_class_names)
+                    self.model.update_prompt_learner(
+                        prev_ctx=self.ctx,
+                        new_classnames=self.current_class_names
+                    )
                 else:
-                    raise ValueError(f"Unsupported federated method in this refactored version. Only 'FedDuet' is supported.")
+                    raise ValueError("Unsupported federated method in this refactored version. Only 'FedDuet' is supported.")
 
                 self.model = self.model.to(self.device)
 
         self.model = self.model.to(self.device)
         self.model.eval()
-
-
-
 
 
 class DomainIncremental(nn.Module):
@@ -190,7 +182,7 @@ class DomainIncremental(nn.Module):
         self.device = device
         self.classes_names = None
         # Load the standard CLIP model first
-        self.model, self.transforms, _ = clip.load(cfg.model_name, device=device, jit=jit,cfg=cfg)
+        self.model, self.transforms, _ = clip.load(cfg.model_name, device=device, jit=jit, cfg=cfg)
 
         self.current_class_names = []
         self.cfg = cfg
@@ -219,13 +211,11 @@ class DomainIncremental(nn.Module):
                 probs = logits_per_image.softmax(dim=-1)
         return probs
 
-
     def get_task_classes(self, task_id):
         # For Domain-IL, all classes are present in every task.
         return self.classes_names
 
-
-    def adaptation(self, task_id, cfg, train_dataset, train_classes_names,_old_network = None,eval_dataset=None):
+    def adaptation(self, task_id, cfg, train_dataset, train_classes_names, _old_network=None, eval_dataset=None):
         # For Domain-IL, the class names are always the full set.
         self.current_class_names = self.classes_names
 
@@ -237,17 +227,18 @@ class DomainIncremental(nn.Module):
         print(f"Domain-IL Task {task_id}: Training with all {len(self.current_class_names)} classes.")
 
         # Call the training function
-        self.clip_train(task_id, cfg, train_dataset,eval_dataset, train_classes_names, _old_network=_old_network)
-
+        self.clip_train(task_id, cfg, train_dataset, eval_dataset, train_classes_names, _old_network=_old_network)
 
     def clip_train(self, task_id, cfg, train_dataset, eval_dataset, train_classes_names, _old_network=None,
                    all_seen_texts=None):
         ### laoding dataset
-        train_loader = DataLoader(train_dataset[task_id:task_id + 1],
-                                  batch_size=cfg.batch_size,
-                                  shuffle=True, num_workers=8)
+        train_loader = DataLoader(
+            train_dataset[task_id:task_id + 1],
+            batch_size=cfg.batch_size,
+            shuffle=True,
+            num_workers=8
+        )
         train_iter = iter(train_loader)
-        # print('cfg.batch_size',cfg.batch_size)
 
         EPOCH = 1
         num_batches = len(train_loader)
@@ -263,16 +254,23 @@ class DomainIncremental(nn.Module):
         texts = [self.prompt_template.format(c) for c in classnames]
         texts = clip.tokenize(texts).to(self.device)
 
-        # TODO: If there are other methods, add here for training
         # start training
         self.model.train()
         if cfg.federated:
             print("----------------federated learning----------------")
             if cfg.use_FedDuet:
                 print("using fedduet")
-                global_model = self.model
-                client_model = self.model
+
+                # 恢复 server/client 的逻辑独立，但仍然在 CPU 上复制，避免 GPU deepcopy OOM
+                base_model = self.model.to("cpu")
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+                global_model = copy.deepcopy(base_model)
+                client_model = copy.deepcopy(base_model)
+
                 current_classnames = self.classes_names
+
                 result = fedduet_train(
                     global_model=global_model,
                     train_dataset=train_dataset,
@@ -287,6 +285,9 @@ class DomainIncremental(nn.Module):
                     classes_names=self.classes_names,
                     prev_client_states=self.personalized_moe_expert_states if hasattr(self, 'personalized_moe_expert_states') else None,
                 )
+
+                # 释放 CPU 临时副本引用
+                del base_model, global_model, client_model
 
                 if isinstance(result, tuple):
                     if len(result) == 5:
@@ -304,13 +305,14 @@ class DomainIncremental(nn.Module):
                     self.personalized_moe_expert_states = getattr(self, 'personalized_moe_expert_states', None)
 
                 if hasattr(self.model, 'update_prompt_learner') and hasattr(self, 'ctx'):
-                    self.model.update_prompt_learner(prev_ctx=self.ctx,
-                                                     new_classnames=self.classes_names)
-
-
+                    self.model.update_prompt_learner(
+                        prev_ctx=self.ctx,
+                        new_classnames=self.classes_names
+                    )
 
         self.model = self.model.to(self.device)
         self.model.eval()
+
 
 def load_model(cfg: DictConfig, device: torch.device) -> nn.Module:
     r"""Load a CLIP model in different continual scenarios.

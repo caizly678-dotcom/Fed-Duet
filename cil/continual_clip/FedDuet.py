@@ -229,20 +229,24 @@ class CustomCLIP(nn.Module):
 
     def load_ctx(self, ctx: torch.Tensor):
         """将给定 ctx (n_ctx, d) 加载到 prompt_learner 以便编码。"""
-        state_dict = self.prompt_learner.state_dict()
-        state_dict['ctx'] = ctx
-        self.prompt_learner.load_state_dict(state_dict, strict=False)
+        with torch.no_grad():
+            target = self.prompt_learner.ctx
+            ctx = ctx.to(device=target.device, dtype=target.dtype)
+            target.copy_(ctx)
 
     def _compute_nonlocal_text_features(self):
         if self.nonlocal_ctx is None:
             self.nonlocal_text_features = []
             return
 
-        temp_local_state = copy.deepcopy(self.prompt_learner.state_dict())
         self.nonlocal_text_features = []
 
         if not isinstance(self.nonlocal_ctx, list):
             self.nonlocal_ctx = [self.nonlocal_ctx]
+
+        # 只保存/恢复 ctx，避免 deepcopy 整个 prompt_learner state_dict 带来的额外开销
+        with torch.no_grad():
+            local_ctx_backup = self.prompt_learner.ctx.detach().clone()
 
         for ctx in self.nonlocal_ctx:
             # load nonlocal ctx
@@ -250,14 +254,26 @@ class CustomCLIP(nn.Module):
 
             # compute nonlocal text features
             with torch.no_grad():
-                text_output = self.text_encoder(self.prompt_learner(), self.prompt_learner.tokenized_prompts)
-                text_features = text_output if isinstance(text_output, torch.Tensor) else text_output[0]
+                with torch.cuda.amp.autocast(enabled=torch.cuda.is_available()):
+                    text_output = self.text_encoder(
+                        self.prompt_learner(),
+                        self.prompt_learner.tokenized_prompts
+                    )
+                    text_features = text_output if isinstance(text_output, torch.Tensor) else text_output[0]
 
-                text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-                text_features = self.pool(text_features)
-                self.nonlocal_text_features.append(text_features.detach())
+                    text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+                    text_features = self.pool(text_features)
+                    self.nonlocal_text_features.append(text_features.detach())
 
-        self.prompt_learner.load_state_dict(temp_local_state)
+            del text_output, text_features
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        # restore local ctx
+        self.load_ctx(local_ctx_backup)
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def update_prompt_learner(self, prev_ctx=None, new_classnames=None):
         need_reinit = (new_classnames is not None) or (prev_ctx is not None)
@@ -301,31 +317,31 @@ class CustomCLIP(nn.Module):
 
         local_prompts = self.prompt_learner()
         tokenized = self.prompt_learner.tokenized_prompts
-        
+
         text_batch_size = getattr(self.cfg, "text_batch_size", 256)
         num_prompts = local_prompts.shape[0]
-        
+
         all_text_features = []
         all_text_losses = []
-        
+
         for i in range(0, num_prompts, text_batch_size):
-            prompt_chunk = local_prompts[i : i + text_batch_size]
-            token_chunk = tokenized[i : i + text_batch_size]
-            
+            prompt_chunk = local_prompts[i: i + text_batch_size]
+            token_chunk = tokenized[i: i + text_batch_size]
+
             text_output_chunk = self.text_encoder(prompt_chunk, token_chunk)
-            
+
             if isinstance(text_output_chunk, tuple):
                 text_features_chunk, text_loss_chunk = text_output_chunk
                 if text_loss_chunk is not None:
                     all_text_losses.append(text_loss_chunk)
             else:
                 text_features_chunk = text_output_chunk
-            
+
             all_text_features.append(text_features_chunk)
 
         text_features = torch.cat(all_text_features, dim=0)
         text_loss = torch.stack(all_text_losses).mean() if all_text_losses else None
-        
+
         text_features = text_features / text_features.norm(dim=-1, keepdim=True)
 
         logit_scale = self.logit_scale.exp()
@@ -337,16 +353,23 @@ class CustomCLIP(nn.Module):
             global_expert_feats = torch.stack(self.nonlocal_text_features, dim=0)  # (n_experts, n_cls, d_pooled)
             k = v = torch.cat([
                 self.pool(text_features).unsqueeze(1),  # (n_cls, 1, d_pooled)
-                global_expert_feats.permute(1, 0, 2)  # (n_cls, n_experts, d_pooled)
+                global_expert_feats.permute(1, 0, 2)   # (n_cls, n_experts, d_pooled)
             ], dim=1)
 
             orig_dtype = q.dtype
-            new_features, _ = self.fusion_gating(q.to(torch.float32), k.to(torch.float32), v.to(torch.float32))  # (n_cls, B, d_pooled)
+            new_features, _ = self.fusion_gating(
+                q.to(torch.float32),
+                k.to(torch.float32),
+                v.to(torch.float32)
+            )  # (n_cls, B, d_pooled)
             new_features = new_features.to(orig_dtype)
-            
+
             new_features = new_features.permute(1, 2, 0)  # (B, d_pooled, n_cls)
 
-            fused_logits = logit_scale * torch.bmm(self.pool(image_features).unsqueeze(1), new_features).squeeze(1)
+            fused_logits = logit_scale * torch.bmm(
+                self.pool(image_features).unsqueeze(1),
+                new_features
+            ).squeeze(1)
 
             logits = self.lmbda * local_logits + (1 - self.lmbda) * fused_logits
         else:
@@ -365,8 +388,30 @@ class CustomCLIP(nn.Module):
     @torch.no_grad()
     def set_global_experts(self, expert_ctx_list):
         """服务器下发全局专家 Prompt ctx 列表 (List[Tensor] 或 Tensor)。"""
+        self.nonlocal_text_features = []
         self.nonlocal_ctx = expert_ctx_list
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
         self._compute_nonlocal_text_features()
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        
+        @torch.no_grad()
+        def set_global_experts(self, expert_ctx_list):
+            """服务器下发全局专家 Prompt ctx 列表 (List[Tensor] 或 Tensor)。"""
+            self.nonlocal_text_features = []
+            self.nonlocal_ctx = expert_ctx_list
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            self._compute_nonlocal_text_features()
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
 
 # --------------------------------------------------
